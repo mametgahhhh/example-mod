@@ -1,5 +1,6 @@
 #pragma once
 #include "MacroManager.hpp"
+#include <chrono>
 #include <random>
 #include <string>
 #include <unordered_set>
@@ -17,7 +18,13 @@ public:
     int clicks = 3;          // click a caso per tentativo
     int hold = 120;          // tenuta massima in tick
 
-    void redo() { if (running) backtrack(); }
+    enum Mode { Cube, Ship, Ball, Ufo, Wave, Robot, Spider, Swing };
+    Mode mode = Cube;        // modalita nel punto in cui muore
+    bool dual = false, autoMode = true, logDeaths = true;
+    int pop = 50, elite = 10;
+    bool human = true;                  // click da persona vera
+    int checkpoint() const { return m_until; }   // fin qui i click sono sicuri
+    float best() const { return m_best; }
 
     void start(std::filesystem::path dir, int levelID, int jitter, int trials);
     bool play(std::filesystem::path dir, int levelID);
@@ -37,8 +44,7 @@ private:
     struct Candidate { std::vector<Press> p; int wins = 0; bool swag = false; };
     struct Lock { size_t count; int until; int wall; std::vector<Candidate> others; };
 
-    static constexpr int POP = 50, ELITE = 10;
-    static constexpr int MIN_TESTED = 20;
+        static constexpr int MIN_TESTED = 20;
 
     Phase m_phase = Phase::Probe;
     std::filesystem::path m_base;
@@ -56,6 +62,9 @@ private:
     int m_until = 0, m_wall = -1, m_gen = 0, m_tested = 0, m_trial = 0, m_jitter = 1;
     float m_best = 0.f;
     int m_trials = 20;
+    std::chrono::steady_clock::time_point m_since;   // per il tempo stimato
+    float m_from = -1.f;                             // % di partenza
+    std::string eta() const;
 
     int rnd(int a, int b);
     std::filesystem::path file(char const* suffix) const;
@@ -63,6 +72,11 @@ private:
     static size_t hash(std::vector<Press> const& p);
     static std::vector<InputEvent> toEvents(std::vector<Press> p);
     Press randomPress();
+    int clickCount() const;
+    bool continuous() const;            // wave, ship, swing
+    int minLen() const;                 // 0 se i click umani sono spenti
+    void humanize(std::vector<Press>& p) const;
+    std::vector<Press> train(int from, int down, int up) const;
     void mutate(std::vector<Press>& p);
     void newPopulation();
     void evolve();

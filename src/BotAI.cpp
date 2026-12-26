@@ -27,6 +27,8 @@ void BotAI::start(std::filesystem::path dir, int levelID, int jitter, int trials
     m_tried.clear(); m_fromAlts = false;
     m_phase = Phase::Probe; m_wall = -1; m_best = 0.f;
     running = true;
+    m_since = std::chrono::steady_clock::now();
+    m_from = -1.f;
 }
 
 bool BotAI::play(std::filesystem::path dir, int levelID) {
@@ -102,10 +104,29 @@ bool BotAI::passed(int tick) const {
     return running && m_phase != Phase::Probe && tick >= m_wall + safe;
 }
 
+// ogni modalita vuole click di durata diversa
 Press BotAI::randomPress() {
     int lo = std::max(m_until, m_wall - window);
-    int len = rnd(0, 3) == 0 ? rnd(25, hold) : rnd(2, 24);
+    int len = rnd(0, 3) == 0 ? rnd(25, hold) : rnd(2, 24);     // cube
+    if (autoMode) switch (mode) {
+        case Ship: case Swing: len = rnd(5, hold); break;       // tenute
+        case Robot: len = rnd(2, std::min(hold, 90)); break;
+        case Wave: len = rnd(3, 40); break;
+        case Ufo: len = rnd(2, 6); break;                       // tocchi
+        case Ball: case Spider: len = rnd(2, 4); break;
+        default: break;
+    }
     return {rnd(lo, m_wall), len};
+}
+
+int BotAI::clickCount() const {
+    int n = clicks;
+    if (autoMode) {
+        if (mode == Wave) n *= 4;
+        else if (mode == Ship || mode == Swing || mode == Ufo) n *= 3;
+        if (dual) n += 2;
+    }
+    return n;
 }
 
 void BotAI::mutate(std::vector<Press>& p) {
@@ -130,31 +151,74 @@ void BotAI::mutate(std::vector<Press>& p) {
     }
 }
 
+bool BotAI::continuous() const {
+    return autoMode && (mode == Wave || mode == Ship || mode == Swing);
+}
+
+// durata minima di un click umano; si toglie se il bot fatica (frame perfect)
+int BotAI::minLen() const {
+    if (!human || m_gen >= 2) return 0;
+    return continuous() ? 8 : 14;
+}
+
+void BotAI::humanize(std::vector<Press>& p) const {
+    int len = minLen();
+    if (!len) return;
+    std::sort(p.begin(), p.end(), [](auto& a, auto& b) { return a.start < b.start; });
+    std::vector<Press> out;
+    int free = 0;
+    for (auto press : p) {
+        press.len = std::max(press.len, len);
+        if (press.start < free) continue;       // troppo vicino: niente spam
+        out.push_back(press);
+        free = press.start + press.len + len;
+    }
+    p = std::move(out);
+}
+
+// ritmo premi/rilascia, per wave e ship
+std::vector<Press> BotAI::train(int from, int down, int up) const {
+    std::vector<Press> out;
+    for (int t = from; t < m_wall + safe && out.size() < 40; t += down + up) out.push_back({t, down});
+    return out;
+}
+
 void BotAI::newPopulation() {
-    m_pop.assign(POP, {});
-    for (int i = 1; i < POP; ++i)   // la numero 0 e "nessun click"
-        for (int n = rnd(1, clicks); n > 0; --n) m_pop[i].p.push_back(randomPress());
+    m_pop.assign(pop, {});
     m_index = 0; m_gen = 0; m_tested = 0;
+    for (int i = 1; i < pop; ++i) {   // la numero 0 e "nessun click"
+        auto& g = m_pop[i].p;
+        if (continuous() && i < pop * 2 / 3) {          // ritmi diversi
+            g = train(std::max(m_until, m_wall - window + rnd(0, 60)), rnd(8, 40), rnd(8, 40));
+        } else if (!continuous() && i <= 32) {          // un click, sempre piu indietro
+            int start = std::max(m_until, m_wall - 6 * ((i + 1) / 2));
+            g.push_back({start, i % 2 ? std::max(6, minLen()) : std::min(hold, 60)});
+        } else {
+            for (int n = rnd(1, clickCount()); n > 0; --n) g.push_back(randomPress());
+        }
+        humanize(g);
+    }
     m_cands.clear(); m_tried.clear();
 }
 
 void BotAI::evolve() {
     std::stable_sort(m_pop.begin(), m_pop.end(), [](auto& a, auto& b) { return a.fit > b.fit; });
-    for (int i = ELITE; i < POP; ++i) {
+    for (int i = elite; i < pop; ++i) {
         std::vector<Press> child;
         for (int attempt = 0; attempt < 20; ++attempt) {
-            auto const& a = m_pop[rnd(0, ELITE - 1)].p;
-            auto const& b = m_pop[rnd(0, ELITE - 1)].p;
+            auto const& a = m_pop[rnd(0, elite - 1)].p;
+            auto const& b = m_pop[rnd(0, elite - 1)].p;
             int cut = rnd(std::max(m_until, m_wall - window), m_wall);
             child.clear();
             for (auto const& p : a) if (p.start < cut) child.push_back(p);
             for (auto const& p : b) if (p.start >= cut) child.push_back(p);
             for (int n = rnd(1, 3); n > 0; --n) mutate(child);
+            humanize(child);
             if (!m_tried.count(hash(child))) break;   // non ripetere errori
         }
         m_pop[i] = {child, 0};
     }
-    m_index = ELITE;   // le migliori sono gia state provate
+    m_index = elite;   // le migliori sono gia state provate
     ++m_gen;
 }
 
@@ -172,6 +236,7 @@ void BotAI::finishVerify() {
         } else {
             m_phase = Phase::Search;
             evolve();
+            if (m_gen >= maxGen) backtrack();
         }
         return;
     }
@@ -238,15 +303,19 @@ void BotAI::backtrack() {
 
 void BotAI::endAttempt(int tick, float x, float y, float percent, bool safe) {
     if (!running) return;
+    if (m_from < 0) m_from = percent;
     if (percent > m_best) {
         m_best = percent;
         MacroManager::save(file("_best.macro"), full(m_tail));
     }
-    if (!safe) {
+    if (!safe && logDeaths) {
         std::vector<InputEvent> done(m_events.begin(), m_events.begin() + m_cursor);
         MacroManager::logDeath(file("_deaths.csv"), tick, x, y, percent, done);
     }
-    if (m_phase == Phase::Probe) {
+    // i click bloccati non funzionano piu: li corregge da solo
+    if (m_phase == Phase::Probe && !m_history.empty() && tick < m_history.back().wall) {
+        backtrack();
+    } else if (m_phase == Phase::Probe) {
         m_wall = tick;
         m_phase = Phase::Search;
         newPopulation();
@@ -286,12 +355,26 @@ void BotAI::endAttempt(int tick, float x, float y, float percent, bool safe) {
 }
 
 void BotAI::complete() {
-    if (running) MacroManager::save(file("_final.macro"), full(m_tail));
+    if (running) {
+        auto all = full(m_tail);
+        MacroManager::save(file("_final.macro"), all);
+    }
     stop();
 }
 
+// stima grezza: suppone di avanzare allo stesso ritmo avuto finora
+std::string BotAI::eta() const {
+    using namespace std::chrono;
+    float done = m_best - m_from;
+    auto sec = duration_cast<seconds>(steady_clock::now() - m_since).count();
+    if (m_from < 0 || done < 1.f || sec < 30) return "stima --";
+    int min = static_cast<int>(sec * (100.f - m_best) / done / 60.f) + 1;
+    if (min < 60) return "stima " + std::to_string(min) + " min";
+    return "stima " + std::to_string(min / 60) + " h " + std::to_string(min % 60) + " min";
+}
+
 std::string BotAI::status() const {
-    std::string s = "Best " + std::to_string(static_cast<int>(m_best)) + "% | ";
+    std::string s = eta() + " | Best " + std::to_string(static_cast<int>(m_best)) + "% | ";
     if (m_phase == Phase::Probe) return s + "cerco ostacolo";
     if (m_phase == Phase::Search) return s + "gen " + std::to_string(m_gen) + " #" + std::to_string(m_index + 1);
     return s + "test " + std::to_string(m_trial + 1) + "/" + std::to_string(m_trials) + " via " + std::to_string(m_cand + 1);

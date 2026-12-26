@@ -25,8 +25,18 @@ static void requestReset(PlayLayer* pl) {
 
 static void finishAttempt(PlayLayer* pl, bool safe) {
     auto pos = pl->m_player1->getPosition();
-    BotAI::get().endAttempt(pl->m_gameState.m_currentProgress, pos.x, pos.y,
-                            pl->getCurrentPercent(), safe);
+    auto& bot = BotAI::get();
+    auto p = pl->m_player1;
+    bot.mode = p->m_isShip ? BotAI::Ship : p->m_isBird ? BotAI::Ufo : p->m_isBall ? BotAI::Ball
+             : p->m_isDart ? BotAI::Wave : p->m_isRobot ? BotAI::Robot : p->m_isSpider ? BotAI::Spider
+             : p->m_isSwing ? BotAI::Swing : BotAI::Cube;
+    bot.dual = pl->m_gameState.m_isDualMode;
+    bot.endAttempt(pl->m_gameState.m_currentProgress, pos.x, pos.y, pl->getCurrentPercent(), safe);
+    int stopAt = option("stopat", 0);
+    if (stopAt > 0 && bot.best() >= stopAt) {
+        bot.stop();
+        Notification::create("Arrivato all'obiettivo, bot fermo")->show();
+    }
     requestReset(pl);
 }
 
@@ -35,7 +45,16 @@ static void finishAttempt(PlayLayer* pl, bool safe) {
 class $modify(BotScheduler, CCScheduler) {
     void update(float dt) {
         auto pl = PlayLayer::get();
-        if (pl && !pl->m_isPaused && BotAI::get().running) dt *= option("speed", 10);
+        auto& bot = BotAI::get();
+        if (pl && !pl->m_isPaused && bot.running) {
+            int speed = option("speed", 10);
+            // checkpoint della mod: corre fin quasi al punto nuovo
+            if (option("cp", 1) && pl->m_gameState.m_currentProgress < bot.checkpoint() - 60)
+                speed = std::max(speed, option("turbo", 100));
+            dt *= speed;
+        } else if (pl && !pl->m_isPaused && bot.playback) {
+            dt *= option("replayspeed", 1);
+        }
         CCScheduler::update(dt);
     }
 };
