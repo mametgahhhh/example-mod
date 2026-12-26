@@ -1,17 +1,12 @@
 {
-	"geode": "$GEODE_VERSION",
-	"gd": {
-		"win": "2.2081",
-		"android": "2.2081",
-		"mac": "2.2081",
-		"ios": "2.2081"
-	},
-	"id": "$MOD_ID",
-	"name": "$MOD_NAME",
-	"version": "$MOD_VERSION",
-	"developer": "$MOD_DEVELOPER",
-	"description": "$MOD_DESCRIPTION",
-	"dependencies": {
-		"geode.node-ids": ">=v1.23.3"
-	}
+    "geode": "5.11.2",
+    "gd": { "win": "2.2081", "android": "2.2081", "mac": "2.2081", "ios": "2.2081" },
+    "id": "tuonome.botai",
+    "name": "Bot AI",
+    "version": "v1.0.0",
+    "developer": "TuoNome",
+    "description": "Bot che impara i livelli con un algoritmo genetico",
+    "settings": {
+        "jitter": { "type": "int", "name": "Errore di timing nei test (tick)", "default": 1, "min": 0, "max": 4 }
+    }
 }
