@@ -3,10 +3,7 @@
     "gd": { "win": "2.2081", "android": "2.2081", "mac": "2.2081", "ios": "2.2081" },
     "id": "tuonome.botai",
     "name": "Bot AI",
-    "version": "v1.0.0",
+    "version": "v1.2.0",
     "developer": "TuoNome",
-    "description": "Bot che impara i livelli con un algoritmo genetico",
-    "settings": {
-        "jitter": { "type": "int", "name": "Errore di timing nei test (tick)", "default": 1, "min": 0, "max": 4 }
-    }
+    "description": "Bot che impara i livelli con un algoritmo genetico"
 }
