@@ -69,6 +69,9 @@ class BotMenu : public geode::Popup {
         int id = pl->m_level->m_levelID.value();
         pl->m_isTestMode = true;   // il bot non salva record sul tuo account
         BotAI::get().safe = option("safe", 60);
+        BotAI::get().maxGen = option("maxgen", 5);
+        BotAI::get().clicks = option("clicks", 3);
+        BotAI::get().hold = option("hold", 120);
         BotAI::get().window = option("window", 360);
         if (learn) BotAI::get().start(dir, id, option("jitter", 1), option("trials", 20));
         else if (!BotAI::get().play(dir, id)) return Notification::create("Nessuna macro salvata")->show();
@@ -78,23 +81,35 @@ class BotMenu : public geode::Popup {
     }
 
     bool init(PauseLayer* pause) {
-        if (!Popup::init(340.f, 290.f)) return false;
+        if (!Popup::init(440.f, 260.f)) return false;
         m_pause = pause;
         this->setTitle("Bot AI");
         m_menu = CCMenu::create();
         m_menu->setPosition({0.f, 0.f});
         m_mainLayer->addChild(m_menu);
 
-        button("Impara", 90.f, 232.f, [this](auto) { run(true); });
-        button("Riproduci", 250.f, 232.f, [this](auto) { run(false); });
-        cycle("Vel", "speed", 10, {1, 2, 5, 10, 20, 50}, 90.f, 198.f);
-        cycle("Test", "trials", 20, {5, 10, 20}, 250.f, 198.f);
-        cycle("Errore tick", "jitter", 1, {0, 1, 2}, 90.f, 164.f);
-        cycle("Anti mappa", "oob", 1, {0, 1}, 250.f, 164.f);
-        cycle("Margine", "safe", 60, {30, 60, 120}, 90.f, 130.f);
-        cycle("Finestra", "window", 360, {240, 360, 600}, 250.f, 130.f);
-        cycle("Scritta", "hud", 1, {0, 1}, 90.f, 96.f);
-        button("Spiegazione", 250.f, 96.f, [](auto) {
+        button("Impara", 80.f, 210.f, [this](auto) { run(true); });
+        button("Riproduci", 220.f, 210.f, [this](auto) { run(false); });
+        cycle("Vel", "speed", 10, {1, 2, 5, 10, 20, 50}, 80.f, 178.f);
+        cycle("Test", "trials", 20, {5, 10, 20}, 220.f, 178.f);
+        cycle("Errore tick", "jitter", 1, {0, 1, 2}, 360.f, 178.f);
+        cycle("Anti mappa", "oob", 1, {0, 1}, 80.f, 146.f);
+        cycle("Margine", "safe", 60, {30, 60, 120}, 220.f, 146.f);
+        cycle("Finestra", "window", 360, {240, 360, 600}, 360.f, 146.f);
+        cycle("Scritta", "hud", 1, {0, 1}, 80.f, 114.f);
+        cycle("Layout", "layout", 0, {0, 1}, 220.f, 114.f);
+        cycle("Indietro dopo", "maxgen", 5, {2, 5, 10, 15}, 360.f, 114.f);
+        button("Rifai click", 360.f, 50.f, [this](auto) {
+            if (!BotAI::get().running) return Notification::create("Prima premi Impara")->show();
+            BotAI::get().redo();
+            auto pause = m_pause;
+            this->onClose(nullptr);
+            pause->onRestartFull(nullptr);
+        });
+        cycle("Click", "clicks", 3, {1, 3, 6, 10}, 80.f, 82.f);
+        cycle("Tenuta", "hold", 120, {30, 60, 120, 240}, 220.f, 82.f);
+        cycle("Auto GDR2", "autogdr", 1, {0, 1}, 360.f, 82.f);
+        button("Spiegazione", 80.f, 50.f, [](auto) {
             FLAlertLayer::create(nullptr, "Cosa fanno",
                 "<cy>Vel</c>: velocita mentre impara\n"
                 "<cy>Test</c>: prove per ogni via (meno = piu veloce, meno sicuro)\n"
@@ -103,17 +118,20 @@ class BotMenu : public geode::Popup {
                 "<cy>Margine</c>: tick da sopravvivere per superare l'ostacolo\n"
                 "<cy>Finestra</c>: quanto prima della morte prova a cliccare\n"
                 "<cy>Scritta</c>: mostra lo stato in alto\n"
+                "<cy>Layout</c>: nasconde le decorazioni (esci e rientra)\n"
+                "<cy>Indietro dopo</c>: generazioni fallite prima di cambiare il click di prima\n"
+                "<cy>Rifai click</c>: cambia subito l'ultimo click\n"
                 "<cy>Dimentica</c>: cancella cio che sa di questo livello",
                 "OK", nullptr, 360.f)->show();
         });
-        button("Stop / Stato", 90.f, 62.f, [](auto) {
+        button("Stop / Stato", 360.f, 210.f, [](auto) {
             Notification::create(BotAI::get().status().c_str())->show();
             BotAI::get().stop();
         });
-        button("Esporta GDR2", 250.f, 62.f, [](auto) {
+        button("Esporta GDR2", 220.f, 50.f, [](auto) {
             if (auto pl = PlayLayer::get()) exportGdr2(pl->m_level);
         });
-        button("Dimentica livello", 170.f, 28.f, [](auto) {
+        button("Dimentica livello", 80.f, 18.f, [](auto) {
             auto pl = PlayLayer::get();
             if (!pl) return;
             BotAI::get().stop();
@@ -122,6 +140,21 @@ class BotMenu : public geode::Popup {
             for (auto suffix : {"_locked.macro", "_best.macro", "_final.macro", "_deaths.csv"})
                 std::filesystem::remove(Mod::get()->getSaveDir() / (base + suffix), ec);
             Notification::create("Memoria del livello cancellata")->show();
+        });
+        button("Reset opzioni", 220.f, 18.f, [this](auto) {
+            for (auto key : {"speed", "trials", "jitter", "oob", "safe", "window", "hud",
+                             "layout", "maxgen", "clicks", "hold", "autogdr"})
+                Mod::get()->getSaveContainer().erase(key);
+            Notification::create("Opzioni predefinite (riapri il menu)")->show();
+            this->onClose(nullptr);
+        });
+        button("Spiegazione 2", 360.f, 18.f, [](auto) {
+            FLAlertLayer::create(nullptr, "Altre opzioni",
+                "<cy>Click</c>: quanti click prova insieme (alzalo per wave e ship)\n"
+                "<cy>Tenuta</c>: quanto puo tenere premuto al massimo, in tick\n"
+                "<cy>Auto GDR2</c>: salva il GDR2 quando completa il livello\n"
+                "<cy>Reset opzioni</c>: torna ai valori iniziali",
+                "OK", nullptr, 360.f)->show();
         });
         return true;
     }

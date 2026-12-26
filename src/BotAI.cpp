@@ -13,13 +13,18 @@ std::filesystem::path BotAI::file(char const* suffix) const {
 
 void BotAI::start(std::filesystem::path dir, int levelID, int jitter, int trials) {
     stop();
-    m_base = dir / ("level_" + std::to_string(levelID));
+    auto base = dir / ("level_" + std::to_string(levelID));
+    bool sameLevel = base == m_base;
+    m_base = base;
     m_jitter = jitter;
     m_trials = trials;
     m_locked = MacroManager::load(file("_locked.macro"));   // riprende i progressi
     m_until = 0;
     for (auto const& p : m_locked) m_until = std::max(m_until, p.start + p.len + 1);
-    m_history.clear(); m_banned.clear(); m_tried.clear();
+    if (!sameLevel || (!m_history.empty() && m_history.back().count >= m_locked.size())) {
+        m_history.clear(); m_banned.clear(); m_bad.clear();
+    }
+    m_tried.clear(); m_fromAlts = false;
     m_phase = Phase::Probe; m_wall = -1; m_best = 0.f;
     running = true;
 }
@@ -99,7 +104,7 @@ bool BotAI::passed(int tick) const {
 
 Press BotAI::randomPress() {
     int lo = std::max(m_until, m_wall - window);
-    int len = rnd(0, 3) == 0 ? rnd(25, 120) : rnd(2, 24);
+    int len = rnd(0, 3) == 0 ? rnd(25, hold) : rnd(2, 24);
     return {rnd(lo, m_wall), len};
 }
 
@@ -128,7 +133,7 @@ void BotAI::mutate(std::vector<Press>& p) {
 void BotAI::newPopulation() {
     m_pop.assign(POP, {});
     for (int i = 1; i < POP; ++i)   // la numero 0 e "nessun click"
-        for (int n = rnd(1, 3); n > 0; --n) m_pop[i].p.push_back(randomPress());
+        for (int n = rnd(1, clicks); n > 0; --n) m_pop[i].p.push_back(randomPress());
     m_index = 0; m_gen = 0; m_tested = 0;
     m_cands.clear(); m_tried.clear();
 }
@@ -161,13 +166,22 @@ void BotAI::finishVerify() {
     }
     if (!best) {
         m_cands.clear();
-        m_phase = Phase::Search;
-        evolve();
+        if (m_fromAlts) {          // nessuna alternativa valida: cerca da capo
+            m_fromAlts = false;
+            m_phase = Phase::Probe;
+        } else {
+            m_phase = Phase::Search;
+            evolve();
+        }
         return;
     }
     // blocca solo i click fino a ostacolo superato
     int limit = m_wall + safe, until = m_until;
-    m_history.push_back({m_locked.size(), m_until, hash(best->p)});
+    std::vector<Candidate> others;   // le altre vie trovate, per dopo
+    for (auto const& cd : m_cands)
+        if (&cd != best && !cd.swag) others.push_back({cd.p});
+    m_history.push_back({m_locked.size(), m_until, m_wall, std::move(others)});
+    m_fromAlts = false;
     for (auto const& p : best->p)
         if (p.start < limit) {
             m_locked.push_back(p);
@@ -178,15 +192,48 @@ void BotAI::finishVerify() {
     m_phase = Phase::Probe;
 }
 
+// uguale (o quasi: entro 3 tick) a una scelta che portava in un vicolo cieco
+bool BotAI::isBad(std::vector<Press> const& p) const {
+    for (auto const& bad : m_bad) {
+        size_t found = 0;
+        for (auto const& b : bad)
+            for (auto const& a : p)
+                if (std::abs(a.start - b.start) <= 3 && std::abs(a.len - b.len) <= 3) { ++found; break; }
+        if (!bad.empty() && found == bad.size()) return true;
+    }
+    return false;
+}
+
 void BotAI::backtrack() {
-    if (m_history.empty()) { m_gen = 0; return; }
-    auto last = m_history.back();
-    m_history.pop_back();
-    m_locked.resize(last.count);
-    m_until = last.until;
-    m_banned.insert(last.hash);
+    m_gen = 0;
+    m_fromAlts = false;
+    std::vector<Candidate> others;
+    int wall = -1;
+    if (m_locked.empty()) { m_phase = Phase::Probe; return; }
+    size_t count = m_locked.size() - 1;              // dopo un riavvio: toglie l'ultimo click
+    int until = 0;
+    if (!m_history.empty()) {
+        count = m_history.back().count;
+        until = m_history.back().until;
+        wall = m_history.back().wall;
+        others = std::move(m_history.back().others);
+        m_history.pop_back();
+    } else {
+        for (size_t i = 0; i < count; ++i)
+            until = std::max(until, m_locked[i].start + m_locked[i].len + 1);
+    }
+    if (count < m_locked.size())
+        m_bad.emplace_back(m_locked.begin() + count, m_locked.end());
+    m_locked.resize(count);
+    m_until = until;
     MacroManager::save(file("_locked.macro"), m_locked);
-    m_phase = Phase::Probe;
+    std::erase_if(others, [&](Candidate const& cd) { return isBad(cd.p); });
+    if (others.empty()) { m_phase = Phase::Probe; return; }
+    m_cands = std::move(others);      // riusa le vie gia trovate, senza ricercarle
+    m_wall = wall;
+    m_cand = 0; m_trial = 0;
+    m_fromAlts = true;
+    m_phase = Phase::Verify;
 }
 
 void BotAI::endAttempt(int tick, float x, float y, float percent, bool safe) {
@@ -211,7 +258,7 @@ void BotAI::endAttempt(int tick, float x, float y, float percent, bool safe) {
         ++m_tested;
         bool known = std::any_of(m_cands.begin(), m_cands.end(),
                                  [&](auto& c) { return hash(c.p) == h; });
-        if (safe && !known && !m_banned.count(h)) m_cands.push_back({g.p, 0});
+        if (safe && !known && !m_banned.count(h) && !isBad(g.p)) m_cands.push_back({g.p, 0});
         ++m_index;
         bool full_ = m_index >= m_pop.size();
         if (!m_cands.empty() && m_tested >= MIN_TESTED && (m_cands.size() >= 3 || full_)) {
@@ -219,7 +266,7 @@ void BotAI::endAttempt(int tick, float x, float y, float percent, bool safe) {
             m_cand = 0; m_trial = 0;
         } else if (full_) {
             evolve();
-            if (m_gen >= MAX_GEN && m_cands.empty()) backtrack();
+            if (m_gen >= maxGen && m_cands.empty()) backtrack();
         }
     } else {
         auto& cand = m_cands[m_cand];

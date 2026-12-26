@@ -68,6 +68,13 @@ class $modify(BotBaseLayer, GJBaseGameLayer) {
 class $modify(BotPlayLayer, PlayLayer) {
     struct Fields { CCLabelBMFont* hud = nullptr; };
 
+    // layout mode: nasconde solo le decorazioni, le hitbox non cambiano
+    void addObject(GameObject* object) {
+        if (option("layout", 0) && object->m_objectType == GameObjectType::Decoration)
+            object->m_isHide = true;
+        PlayLayer::addObject(object);
+    }
+
     // scritta in alto con lo stato del bot
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
@@ -115,7 +122,7 @@ class $modify(BotPlayLayer, PlayLayer) {
         if (BotAI::get().running) Notification::create("Livello completato! Macro salvata")->show();
         bool learned = BotAI::get().running;
         BotAI::get().complete();
-        if (learned) exportGdr2(this->m_level);
+        if (learned && option("autogdr", 1)) exportGdr2(this->m_level);
         PlayLayer::levelComplete();
     }
 

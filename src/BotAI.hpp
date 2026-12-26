@@ -12,6 +12,12 @@ public:
     bool playback = false;   // sta riproducendo la macro
     int safe = 60;           // tick da sopravvivere oltre l'ostacolo
     int window = 360;        // quanto prima della morte cerca i click
+    int maxGen = 5;          // generazioni fallite prima di rifare il click precedente
+
+    int clicks = 3;          // click a caso per tentativo
+    int hold = 120;          // tenuta massima in tick
+
+    void redo() { if (running) backtrack(); }
 
     void start(std::filesystem::path dir, int levelID, int jitter, int trials);
     bool play(std::filesystem::path dir, int levelID);
@@ -29,10 +35,10 @@ private:
     enum class Phase { Probe, Search, Verify };
     struct Genome { std::vector<Press> p; int fit = 0; };
     struct Candidate { std::vector<Press> p; int wins = 0; bool swag = false; };
-    struct Lock { size_t count; int until; size_t hash; };
+    struct Lock { size_t count; int until; int wall; std::vector<Candidate> others; };
 
     static constexpr int POP = 50, ELITE = 10;
-    static constexpr int MIN_TESTED = 20, MAX_GEN = 15;
+    static constexpr int MIN_TESTED = 20;
 
     Phase m_phase = Phase::Probe;
     std::filesystem::path m_base;
@@ -41,6 +47,9 @@ private:
     std::vector<Genome> m_pop;
     std::vector<Candidate> m_cands;
     std::vector<Lock> m_history;
+    bool m_fromAlts = false;   // sta provando le vie tenute da parte
+    std::vector<std::vector<Press>> m_bad;   // scelte gia fallite
+    bool isBad(std::vector<Press> const& p) const;
     std::unordered_set<size_t> m_tried, m_banned;
     std::mt19937 m_rng{std::random_device{}()};
     size_t m_cursor = 0, m_index = 0, m_cand = 0;
