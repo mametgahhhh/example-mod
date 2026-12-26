@@ -10,8 +10,10 @@ public:
 
     bool running = false;    // sta imparando
     bool playback = false;   // sta riproducendo la macro
+    int safe = 60;           // tick da sopravvivere oltre l'ostacolo
+    int window = 360;        // quanto prima della morte cerca i click
 
-    void start(std::filesystem::path dir, int levelID, int jitter);
+    void start(std::filesystem::path dir, int levelID, int jitter, int trials);
     bool play(std::filesystem::path dir, int levelID);
     void stop();
 
@@ -21,15 +23,16 @@ public:
     void endAttempt(int tick, float x, float y, float percent, bool safe);
     void complete();
     std::string status() const;
+    std::vector<InputEvent> macro(std::filesystem::path dir, int levelID) const;  // per l'export
 
 private:
     enum class Phase { Probe, Search, Verify };
     struct Genome { std::vector<Press> p; int fit = 0; };
-    struct Candidate { std::vector<Press> p; int wins = 0; };
+    struct Candidate { std::vector<Press> p; int wins = 0; bool swag = false; };
     struct Lock { size_t count; int until; size_t hash; };
 
-    static constexpr int POP = 50, ELITE = 10, TRIALS = 20;
-    static constexpr int MIN_TESTED = 20, SAFE = 120, MAX_GEN = 15;
+    static constexpr int POP = 50, ELITE = 10;
+    static constexpr int MIN_TESTED = 20, MAX_GEN = 15;
 
     Phase m_phase = Phase::Probe;
     std::filesystem::path m_base;
@@ -43,6 +46,7 @@ private:
     size_t m_cursor = 0, m_index = 0, m_cand = 0;
     int m_until = 0, m_wall = -1, m_gen = 0, m_tested = 0, m_trial = 0, m_jitter = 1;
     float m_best = 0.f;
+    int m_trials = 20;
 
     int rnd(int a, int b);
     std::filesystem::path file(char const* suffix) const;

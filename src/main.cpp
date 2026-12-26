@@ -4,6 +4,7 @@
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/CCScheduler.hpp>
 #include "BotAI.hpp"
+#include "BotMenu.hpp"
 
 using namespace geode::prelude;
 
@@ -29,13 +30,12 @@ static void finishAttempt(PlayLayer* pl, bool safe) {
     requestReset(pl);
 }
 
-static int botSpeed() { return Mod::get()->getSavedValue<int>("speed", 5); }
 
 // speedhack: piu tick per frame, la fisica resta a 240 TPS
 class $modify(BotScheduler, CCScheduler) {
     void update(float dt) {
         auto pl = PlayLayer::get();
-        if (pl && !pl->m_isPaused && BotAI::get().running) dt *= botSpeed();
+        if (pl && !pl->m_isPaused && BotAI::get().running) dt *= option("speed", 10);
         CCScheduler::update(dt);
     }
 };
@@ -56,13 +56,35 @@ class $modify(BotBaseLayer, GJBaseGameLayer) {
                 this->handleButton(e.down, 1, true);
                 s_injecting = false;
             }
-            if (BotAI::get().passed(tick)) finishAttempt(pl, true);
+            // sotto il terreno = glitch: conta come morte
+            if (BotAI::get().running && option("oob", 1) && pl->m_player1->getPositionY() < 80.f) {
+                finishAttempt(pl, false);
+            } else if (BotAI::get().passed(tick)) finishAttempt(pl, true);
         }
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
     }
 };
 
 class $modify(BotPlayLayer, PlayLayer) {
+    struct Fields { CCLabelBMFont* hud = nullptr; };
+
+    // scritta in alto con lo stato del bot
+    void postUpdate(float dt) {
+        PlayLayer::postUpdate(dt);
+        auto& hud = m_fields->hud;
+        bool show = BotAI::get().running && option("hud", 1);
+        if (!hud && show) {
+            hud = CCLabelBMFont::create("", "bigFont.fnt");
+            auto size = CCDirector::get()->getWinSize();
+            hud->setPosition({size.width / 2, size.height - 30.f});
+            hud->setScale(.35f);
+            this->addChild(hud, 1000);
+        }
+        if (!hud) return;
+        hud->setVisible(show);
+        if (show) hud->setString(BotAI::get().status().c_str());
+    }
+
     bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
         BotAI::get().stop();
         s_resetting = false;
@@ -83,14 +105,17 @@ class $modify(BotPlayLayer, PlayLayer) {
         if (object == m_anticheatSpike || !botActive()) {
             return PlayLayer::destroyPlayer(player, object);
         }
-        if (s_resetting) return;
+        // in attesa del riavvio si muore normalmente, senza contare due volte
+        if (s_resetting) return PlayLayer::destroyPlayer(player, object);
         PlayLayer::destroyPlayer(player, object);
         if (BotAI::get().running) finishAttempt(this, false);
     }
 
     void levelComplete() {
         if (BotAI::get().running) Notification::create("Livello completato! Macro salvata")->show();
+        bool learned = BotAI::get().running;
         BotAI::get().complete();
+        if (learned) exportGdr2(this->m_level);
         PlayLayer::levelComplete();
     }
 
@@ -104,51 +129,12 @@ class $modify(BotPauseLayer, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
         auto menu = CCMenu::create();
-        auto size = CCDirector::get()->getWinSize();
-        menu->setPosition({size.width / 2, 22.f});
-
-        auto add = [&](char const* text, float x, auto callback) {
-            auto sprite = ButtonSprite::create(text);
-            sprite->setScale(.6f);
-            auto button = CCMenuItemExt::createSpriteExtra(sprite, callback);
-            button->setPosition({x, 0.f});
-            menu->addChild(button);
-        };
-
-        auto begin = [this](bool learn) {
-            auto pl = PlayLayer::get();
-            if (!pl) return;
-            if (pl->m_isPracticeMode) {
-                Notification::create("Esci dalla Practice Mode")->show();
-                return;
-            }
-            auto dir = Mod::get()->getSaveDir();
-            int id = pl->m_level->m_levelID.value();
-            pl->m_isTestMode = true;   // il bot non salva record sul tuo account
-            if (learn) {
-                int jitter = static_cast<int>(Mod::get()->getSettingValue<int64_t>("jitter"));
-                BotAI::get().start(dir, id, jitter);
-            } else if (!BotAI::get().play(dir, id)) {
-                Notification::create("Nessuna macro salvata")->show();
-                return;
-            }
-            this->onRestartFull(nullptr);   // chiude la pausa e riparte da 0
-        };
-
-        add("Impara", -150.f, [begin](auto) { begin(true); });
-        add("Riproduci", -55.f, [begin](auto) { begin(false); });
-        add("Stop", 45.f, [](auto) {
-            Notification::create(BotAI::get().status().c_str())->show();
-            BotAI::get().stop();
-        });
-        auto label = "Vel x" + std::to_string(botSpeed());
-        add(label.c_str(), 130.f, [](CCObject* sender) {
-            int v = botSpeed();
-            int next = v == 1 ? 2 : v == 2 ? 5 : v == 5 ? 10 : v == 10 ? 20 : 1;
-            Mod::get()->setSavedValue<int>("speed", next);
-            auto item = static_cast<CCMenuItemSpriteExtra*>(sender);
-            static_cast<ButtonSprite*>(item->getNormalImage())->setString(("Vel x" + std::to_string(next)).c_str());
-        });
+        menu->setPosition({CCDirector::get()->getWinSize().width / 2, 22.f});
+        auto sprite = ButtonSprite::create("Bot AI");
+        sprite->setScale(.7f);
+        menu->addChild(CCMenuItemExt::createSpriteExtra(sprite, [this](auto) {
+            BotMenu::create(this)->show();
+        }));
         this->addChild(menu, 20);
     }
 };
