@@ -8,7 +8,7 @@
     },
     "id": "tuonome.botai",
     "name": "Bot AI",
-    "version": "v1.9.0",
+    "version": "v2.0.0",
     "developer": "TuoNome",
     "description": "Bot che impara i livelli con un algoritmo genetico",
     "settings": {
