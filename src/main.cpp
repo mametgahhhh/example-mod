@@ -3,6 +3,7 @@
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/CCScheduler.hpp>
+#include <Geode/modify/GameObject.hpp>
 #include "BotAI.hpp"
 #include "BotMenu.hpp"
 
@@ -10,6 +11,24 @@ using namespace geode::prelude;
 
 static bool s_injecting = false;   // input del bot
 static bool s_resetting = false;   // riavvio gia richiesto
+static bool s_layout = false;      // layout mode attivo in questo livello
+
+// le decorazioni restano nel livello (gruppi e trigger funzionano) ma non si disegnano
+static bool hidden(GameObject* o) { return s_layout && o->m_objectType == GameObjectType::Decoration; }
+
+static void hideParts(GameObject* o) {
+    if (o->m_colorSprite) o->m_colorSprite->setVisible(false);
+    if (o->m_glowSprite) o->m_glowSprite->setVisible(false);
+}
+
+class $modify(BotObject, GameObject) {
+    void setVisible(bool visible) { GameObject::setVisible(visible && !hidden(this)); }
+    void setOpacity(GLubyte opacity) { GameObject::setOpacity(hidden(this) ? 0 : opacity); }
+    void activateObject() {
+        GameObject::activateObject();
+        if (hidden(this)) { this->setVisible(false); hideParts(this); }
+    }
+};
 
 static bool botActive() { return BotAI::get().running || BotAI::get().playback; }
 
@@ -23,13 +42,15 @@ static void requestReset(PlayLayer* pl) {
     });
 }
 
+static BotAI::Mode modeOf(PlayerObject* p) {
+    return p->m_isShip ? BotAI::Ship : p->m_isBird ? BotAI::Ufo : p->m_isBall ? BotAI::Ball
+         : p->m_isDart ? BotAI::Wave : p->m_isRobot ? BotAI::Robot : p->m_isSpider ? BotAI::Spider
+         : p->m_isSwing ? BotAI::Swing : BotAI::Cube;
+}
+
 static void finishAttempt(PlayLayer* pl, bool safe) {
     auto pos = pl->m_player1->getPosition();
     auto& bot = BotAI::get();
-    auto p = pl->m_player1;
-    bot.mode = p->m_isShip ? BotAI::Ship : p->m_isBird ? BotAI::Ufo : p->m_isBall ? BotAI::Ball
-             : p->m_isDart ? BotAI::Wave : p->m_isRobot ? BotAI::Robot : p->m_isSpider ? BotAI::Spider
-             : p->m_isSwing ? BotAI::Swing : BotAI::Cube;
     bot.dual = pl->m_gameState.m_isDualMode;
     bot.endAttempt(pl->m_gameState.m_currentProgress, pos.x, pos.y, pl->getCurrentPercent(), safe);
     int stopAt = option("stopat", 0);
@@ -70,6 +91,7 @@ class $modify(BotBaseLayer, GJBaseGameLayer) {
         if (pl && static_cast<GJBaseGameLayer*>(pl) == this && botActive()) {
             if (s_resetting) return GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
             int tick = m_gameState.m_currentProgress;
+            if (BotAI::get().running) BotAI::get().sawMode(tick, modeOf(pl->m_player1));
             for (auto const& e : BotAI::get().poll(tick)) {
                 s_injecting = true;
                 this->handleButton(e.down, 1, true);
@@ -87,11 +109,16 @@ class $modify(BotBaseLayer, GJBaseGameLayer) {
 class $modify(BotPlayLayer, PlayLayer) {
     struct Fields { CCLabelBMFont* hud = nullptr; };
 
-    // layout mode: nasconde solo le decorazioni, le hitbox non cambiano
     void addObject(GameObject* object) {
-        if (option("layout", 0) && object->m_objectType == GameObjectType::Decoration)
-            object->m_isHide = true;
         PlayLayer::addObject(object);
+        if (hidden(object)) { object->setVisible(false); hideParts(object); }
+    }
+
+    void updateVisibility(float dt) {
+        PlayLayer::updateVisibility(dt);
+        if (!s_layout) return;
+        if (m_background) m_background->setVisible(false);
+        if (m_middleground) m_middleground->setVisible(false);
     }
 
     // scritta in alto con lo stato del bot
@@ -114,6 +141,7 @@ class $modify(BotPlayLayer, PlayLayer) {
     bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
         BotAI::get().stop();
         s_resetting = false;
+        s_layout = option("layout", 0);   // prima che vengano creati gli oggetti
         return PlayLayer::init(level, useReplay, dontCreateObjects);
     }
 
@@ -147,6 +175,7 @@ class $modify(BotPlayLayer, PlayLayer) {
 
     void onQuit() {
         BotAI::get().stop();
+        s_layout = false;
         PlayLayer::onQuit();
     }
 };

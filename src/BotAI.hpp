@@ -1,7 +1,10 @@
 #pragma once
 #include "MacroManager.hpp"
 #include <chrono>
+#include <cstdint>
+#include <map>
 #include <random>
+#include <unordered_map>
 #include <string>
 #include <unordered_set>
 
@@ -19,7 +22,8 @@ public:
     int hold = 120;          // tenuta massima in tick
 
     enum Mode { Cube, Ship, Ball, Ufo, Wave, Robot, Spider, Swing };
-    Mode mode = Cube;        // modalita nel punto in cui muore
+    Mode mode = Cube;        // modalita nel punto in cui clicca
+    void sawMode(int tick, Mode m);
     bool dual = false, autoMode = true, logDeaths = true;
     int pop = 50, elite = 10;
     bool human = true;                  // click da persona vera
@@ -72,6 +76,11 @@ private:
     static size_t hash(std::vector<Press> const& p);
     static std::vector<InputEvent> toEvents(std::vector<Press> p);
     Press randomPress();
+    std::map<int, Mode> m_modes;                  // tick dei cambi di modalita
+    std::unordered_map<uint64_t, int> m_dead;     // click gia morti -> tick della morte
+    Mode modeAt(int tick) const;
+    bool knownDead(std::vector<Press> const& p) const;
+    void remember(int tick);
     int clickCount() const;
     bool continuous() const;            // wave, ship, swing
     int minLen() const;                 // 0 se i click umani sono spenti

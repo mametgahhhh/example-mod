@@ -1,5 +1,12 @@
 #include "BotAI.hpp"
 #include <algorithm>
+#include <fstream>
+
+// impronta di una sequenza di input, stabile anche dopo aver chiuso il gioco
+static constexpr uint64_t SEED = 1469598103934665603ull;
+static uint64_t step(uint64_t h, InputEvent const& e) {
+    return (h ^ static_cast<uint64_t>(e.tick * 2 + e.down + 1)) * 1099511628211ull;
+}
 
 BotAI& BotAI::get() { static BotAI bot; return bot; }
 
@@ -25,6 +32,10 @@ void BotAI::start(std::filesystem::path dir, int levelID, int jitter, int trials
         m_history.clear(); m_banned.clear(); m_bad.clear();
     }
     m_tried.clear(); m_fromAlts = false;
+    m_modes.clear(); m_dead.clear();
+    std::ifstream dead(file("_dead.macro"));
+    uint64_t key; int at;
+    while (dead >> key >> at) m_dead[key] = std::max(m_dead[key], at);
     m_phase = Phase::Probe; m_wall = -1; m_best = 0.f;
     running = true;
     m_since = std::chrono::steady_clock::now();
@@ -107,6 +118,8 @@ bool BotAI::passed(int tick) const {
 // ogni modalita vuole click di durata diversa
 Press BotAI::randomPress() {
     int lo = std::max(m_until, m_wall - window);
+    int start = rnd(lo, m_wall);
+    mode = modeAt(start);              // modalita in cui cade il click
     int len = rnd(0, 3) == 0 ? rnd(25, hold) : rnd(2, 24);     // cube
     if (autoMode) switch (mode) {
         case Ship: case Swing: len = rnd(5, hold); break;       // tenute
@@ -116,7 +129,7 @@ Press BotAI::randomPress() {
         case Ball: case Spider: len = rnd(2, 4); break;
         default: break;
     }
-    return {rnd(lo, m_wall), len};
+    return {start, len};
 }
 
 int BotAI::clickCount() const {
@@ -183,6 +196,37 @@ std::vector<Press> BotAI::train(int from, int down, int up) const {
     return out;
 }
 
+BotAI::Mode BotAI::modeAt(int tick) const {
+    auto it = m_modes.upper_bound(tick);
+    return it == m_modes.begin() ? Cube : std::prev(it)->second;
+}
+
+void BotAI::sawMode(int tick, Mode m) {
+    if (modeAt(tick) != m) m_modes[tick] = m;
+}
+
+// vero se questi click ripetono esattamente una morte gia vista
+bool BotAI::knownDead(std::vector<Press> const& p) const {
+    auto events = toEvents(p);
+    uint64_t h = SEED;
+    for (size_t k = 0; k <= events.size(); ++k) {
+        auto it = m_dead.find(h);
+        if (it != m_dead.end() && (k == events.size() || events[k].tick > it->second)) return true;
+        if (k < events.size()) h = step(h, events[k]);
+    }
+    return false;
+}
+
+void BotAI::remember(int tick) {
+    uint64_t h = SEED;
+    for (size_t i = 0; i < m_cursor; ++i) h = step(h, m_events[i]);
+    if (m_cursor < m_events.size()) tick = std::min(tick, m_events[m_cursor].tick - 1);
+    auto& last = m_dead[h];
+    if (tick <= last) return;
+    last = tick;
+    std::ofstream(file("_dead.macro"), std::ios::app) << h << ' ' << tick << '\n';
+}
+
 void BotAI::newPopulation() {
     m_pop.assign(pop, {});
     m_index = 0; m_gen = 0; m_tested = 0;
@@ -197,6 +241,7 @@ void BotAI::newPopulation() {
             for (int n = rnd(1, clickCount()); n > 0; --n) g.push_back(randomPress());
         }
         humanize(g);
+        for (int t = 0; t < 30 && knownDead(full(g)); ++t) { mutate(g); humanize(g); }
     }
     m_cands.clear(); m_tried.clear();
 }
@@ -214,7 +259,7 @@ void BotAI::evolve() {
             for (auto const& p : b) if (p.start >= cut) child.push_back(p);
             for (int n = rnd(1, 3); n > 0; --n) mutate(child);
             humanize(child);
-            if (!m_tried.count(hash(child))) break;   // non ripetere errori
+            if (!m_tried.count(hash(child)) && !knownDead(full(child))) break;   // non ripetere errori
         }
         m_pop[i] = {child, 0};
     }
@@ -308,6 +353,7 @@ void BotAI::endAttempt(int tick, float x, float y, float percent, bool safe) {
         m_best = percent;
         MacroManager::save(file("_best.macro"), full(m_tail));
     }
+    if (!safe) remember(tick);
     if (!safe && logDeaths) {
         std::vector<InputEvent> done(m_events.begin(), m_events.begin() + m_cursor);
         MacroManager::logDeath(file("_deaths.csv"), tick, x, y, percent, done);
@@ -317,6 +363,7 @@ void BotAI::endAttempt(int tick, float x, float y, float percent, bool safe) {
         backtrack();
     } else if (m_phase == Phase::Probe) {
         m_wall = tick;
+        mode = modeAt(std::max(0, tick - 60));
         m_phase = Phase::Search;
         newPopulation();
     } else if (m_phase == Phase::Search) {

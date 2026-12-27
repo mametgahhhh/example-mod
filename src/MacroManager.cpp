@@ -16,13 +16,12 @@ std::vector<Press> load(std::filesystem::path const& file) {
     return out;
 }
 
-// frame, X, Y, percentuale, ultimi 30 input (D = premuto, U = rilasciato)
+// frame, X, Y, percentuale, tutti gli input (D = premuto, U = rilasciato)
 void logDeath(std::filesystem::path const& file, int tick, float x, float y,
               float percent, std::vector<InputEvent> const& done) {
     std::ofstream out(file, std::ios::app);
     out << tick << ',' << x << ',' << y << ',' << percent << ',';
-    size_t first = done.size() > 30 ? done.size() - 30 : 0;
-    for (size_t i = first; i < done.size(); ++i)
+    for (size_t i = 0; i < done.size(); ++i)
         out << (done[i].down ? 'D' : 'U') << done[i].tick << ' ';
     out << '\n';
 }

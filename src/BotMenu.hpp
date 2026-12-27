@@ -127,7 +127,7 @@ class BotMenu : public geode::Popup {
         BotAI::get().stop();
         auto base = "level_" + std::to_string(pl->m_level->m_levelID.value());
         std::error_code ec;
-        for (auto suffix : {"_locked.macro", "_best.macro", "_final.macro", "_deaths.csv"})
+        for (auto suffix : {"_locked.macro", "_best.macro", "_final.macro", "_dead.macro", "_deaths.csv"})
             std::filesystem::remove(Mod::get()->getSaveDir() / (base + suffix), ec);
         Notification::create("Memoria del livello cancellata")->show();
     }
